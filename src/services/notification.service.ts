@@ -203,12 +203,13 @@ export class NotificationService {
   }
 
   // Notification templates
-  static async sendDonationReceivedNotification(userId: string, campaignTitle: string, amount: number): Promise<void> {
+  static async sendDonationReceivedNotification(userId: string, campaignTitle: string, amount: number, currency: string = 'XLM'): Promise<void> {
     const notification = await this.createNotification(
       userId,
       NotificationType.DONATION_RECEIVED,
       'Donation Received',
-      `Thank you for your donation of ${amount} XLM to "${campaignTitle}". Your contribution will help make a difference.`
+      `Thank you for your donation of ${amount} ${currency} to "${campaignTitle}". Your contribution will help make a difference.`,
+      { amount, currency, campaignTitle }
     );
 
     await this.sendNotificationEmail(userId, notification);
@@ -225,12 +226,12 @@ export class NotificationService {
     await this.sendNotificationEmail(userId, notification);
   }
 
-  static async sendDistributionSentNotification(userId: string, amount: number): Promise<void> {
+  static async sendDistributionSentNotification(userId: string, amount: number, currency: string = 'XLM'): Promise<void> {
     const notification = await this.createNotification(
       userId,
       NotificationType.DISTRIBUTION_SENT,
       'Distribution Received',
-      `You have received a distribution of ${amount} XLM.`
+      `You have received a distribution of ${amount} ${currency}.`
     );
 
     await this.sendNotificationEmail(userId, notification);
