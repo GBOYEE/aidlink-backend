@@ -489,6 +489,7 @@ export class CampaignService {
       campaignId: campaign.id,
       title: campaign.title,
       targetAmount: campaign.targetAmount,
+      targetCurrency: campaign.targetCurrency || 'XLM',
       currentAmount: campaign.currentAmount,
       totalDonated: totalDonated._sum.amount || 0,
       totalDistributed: totalDistributed._sum.amount || 0,

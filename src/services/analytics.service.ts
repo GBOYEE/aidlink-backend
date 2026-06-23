@@ -17,12 +17,16 @@ export class AnalyticsService {
           where: { status: 'CONFIRMED' },
           select: {
             amount: true,
+            currency: true,
+            convertedAmount: true,
+            baseCurrency: true,
             createdAt: true,
           },
         },
         distributions: {
           select: {
             amount: true,
+            currency: true,
             status: true,
             createdAt: true,
           },
@@ -34,27 +38,50 @@ export class AnalyticsService {
       throw new Error('Campaign not found');
     }
 
-    // Calculate donation statistics
-    const totalDonations = campaign.donations.length;
-    const totalRaised = campaign.donations.reduce((sum, d) => sum + Number(d.amount), 0);
-    const avgDonation = totalDonations > 0 ? totalRaised / totalDonations : 0;
+    // Group donations by currency for accurate multi-currency reporting
+    const donationsByCurrency: Record<string, { total: number; count: number }> = {};
+    let totalConverted = 0;
+    let hasConversionData = false;
 
-    // Calculate distribution statistics
-    const totalDistributed = campaign.distributions
-      .filter(d => d.status === 'COMPLETED')
-      .reduce((sum, d) => sum + Number(d.amount), 0);
+    for (const d of campaign.donations) {
+      const curr = d.currency || 'XLM';
+      if (!donationsByCurrency[curr]) {
+        donationsByCurrency[curr] = { total: 0, count: 0 };
+      }
+      donationsByCurrency[curr].total += Number(d.amount);
+      donationsByCurrency[curr].count += 1;
+
+      if (d.convertedAmount && d.baseCurrency) {
+        totalConverted += Number(d.convertedAmount);
+        hasConversionData = true;
+      }
+    }
+
+    const totalDonations = campaign.donations.length;
+
+    // Group distributions by currency
+    const distributionsByCurrency: Record<string, { total: number; count: number }> = {};
+    for (const d of campaign.distributions) {
+      if (d.status !== 'COMPLETED') continue;
+      const curr = d.currency || 'XLM';
+      if (!distributionsByCurrency[curr]) {
+        distributionsByCurrency[curr] = { total: 0, count: 0 };
+      }
+      distributionsByCurrency[curr].total += Number(d.amount);
+      distributionsByCurrency[curr].count += 1;
+    }
 
     // Calculate progress percentage
-    const progress = Number(campaign.targetAmount) > 0 
-      ? (Number(campaign.currentAmount) / Number(campaign.targetAmount)) * 100 
+    const progress = Number(campaign.targetAmount) > 0
+      ? (Number(campaign.currentAmount) / Number(campaign.targetAmount)) * 100
       : 0;
 
-    // Daily donation trend (last 30 days)
+    // Daily donation trend (last 30 days) - grouped by currency
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
     const dailyDonations = await prisma.donation.groupBy({
-      by: ['createdAt'],
+      by: ['createdAt', 'currency'],
       where: {
         campaignId,
         status: 'CONFIRMED',
@@ -69,19 +96,20 @@ export class AnalyticsService {
         id: campaign.id,
         title: campaign.title,
         targetAmount: campaign.targetAmount,
+        targetCurrency: campaign.targetCurrency || 'XLM',
         currentAmount: campaign.currentAmount,
         progress,
         status: campaign.status,
       },
       donations: {
         total: totalDonations,
-        totalRaised,
-        avgDonation,
+        byCurrency: donationsByCurrency,
+        convertedTotal: hasConversionData ? totalConverted : null,
         count: campaign._count.donations,
       },
       distributions: {
         total: campaign._count.distributions,
-        totalDistributed,
+        byCurrency: distributionsByCurrency,
         completed: campaign.distributions.filter(d => d.status === 'COMPLETED').length,
       },
       beneficiaries: {
@@ -105,28 +133,34 @@ export class AnalyticsService {
       orderBy: { createdAt: 'desc' },
     });
 
-    const totalDonated = donations.reduce((sum, d) => sum + Number(d.amount), 0);
+    // Group totals by currency instead of mixing
+    const byCurrency: Record<string, number> = {};
+    for (const d of donations) {
+      const curr = d.currency || 'XLM';
+      byCurrency[curr] = (byCurrency[curr] || 0) + Number(d.amount);
+    }
+
     const campaignsSupported = new Set(donations.map(d => d.campaignId)).size;
 
-    // Monthly donation trend
+    // Monthly donation trend with currency grouping
     const monthlyDonations = await prisma.$queryRaw`
-      SELECT 
+      SELECT
         DATE_TRUNC('month', "createdAt") as month,
+        currency,
         SUM(amount) as total,
         COUNT(*) as count
       FROM "Donation"
       WHERE "userId" = ${userId}
         AND "status" = 'CONFIRMED'
-      GROUP BY DATE_TRUNC('month', "createdAt")
+      GROUP BY DATE_TRUNC('month', "createdAt"), currency
       ORDER BY month DESC
       LIMIT 12
     `;
 
     return {
-      totalDonated,
+      byCurrency,
       totalDonations: donations.length,
       campaignsSupported,
-      avgDonation: donations.length > 0 ? totalDonated / donations.length : 0,
       recentDonations: donations.slice(0, 10),
       monthlyTrend: monthlyDonations,
     };
@@ -145,15 +179,36 @@ export class AnalyticsService {
         },
         donations: {
           where: { status: 'CONFIRMED' },
-          select: { amount: true },
+          select: {
+            amount: true,
+            currency: true,
+            convertedAmount: true,
+            baseCurrency: true,
+          },
         },
       },
     });
 
     const totalCampaigns = campaigns.length;
     const activeCampaigns = campaigns.filter(c => c.status === 'ACTIVE').length;
-    const totalRaised = campaigns.reduce((sum, c) => 
-      sum + c.donations.reduce((dSum, d) => dSum + Number(d.amount), 0), 0);
+
+    // Aggregate funds by currency across all campaigns
+    const fundsByCurrency: Record<string, number> = {};
+    let convertedTotal = 0;
+    let hasConversionData = false;
+
+    for (const c of campaigns) {
+      for (const d of c.donations) {
+        const curr = d.currency || 'XLM';
+        fundsByCurrency[curr] = (fundsByCurrency[curr] || 0) + Number(d.amount);
+
+        if (d.convertedAmount && d.baseCurrency) {
+          convertedTotal += Number(d.convertedAmount);
+          hasConversionData = true;
+        }
+      }
+    }
+
     const totalBeneficiaries = campaigns.reduce((sum, c) => sum + c._count.beneficiaries, 0);
     const totalDistributions = campaigns.reduce((sum, c) => sum + c._count.distributions, 0);
 
@@ -164,8 +219,9 @@ export class AnalyticsService {
         completed: campaigns.filter(c => c.status === 'COMPLETED').length,
       },
       funds: {
-        totalRaised,
-        avgPerCampaign: totalCampaigns > 0 ? totalRaised / totalCampaigns : 0,
+        byCurrency: fundsByCurrency,
+        convertedTotal: hasConversionData ? convertedTotal : null,
+        avgPerCampaign: totalCampaigns > 0 ? Object.values(fundsByCurrency).reduce((a, b) => a + b, 0) / totalCampaigns : 0,
       },
       impact: {
         totalBeneficiaries,
@@ -214,16 +270,19 @@ export class AnalyticsService {
       }),
     ]);
 
-    // Calculate total funds raised
-    const fundsResult = await prisma.donation.aggregate({
+    // Aggregate funds by currency instead of a single total
+    const fundsByCurrency = await prisma.donation.groupBy({
+      by: ['currency'],
       where: { status: 'CONFIRMED' },
-      _sum: { amount: true },
+      _sum: { amount: true, convertedAmount: true },
+      _count: { id: true },
     });
 
-    // Calculate total funds distributed
-    const distributedResult = await prisma.distribution.aggregate({
+    const distributedByCurrency = await prisma.distribution.groupBy({
+      by: ['currency'],
       where: { status: 'COMPLETED' },
       _sum: { amount: true },
+      _count: { id: true },
     });
 
     return {
@@ -235,8 +294,17 @@ export class AnalyticsService {
         totalBeneficiaries,
       },
       financials: {
-        totalRaised: fundsResult._sum.amount || 0,
-        totalDistributed: distributedResult._sum.amount || 0,
+        raisedByCurrency: fundsByCurrency.map((f: any) => ({
+          currency: f.currency,
+          total: f._sum.amount || 0,
+          convertedTotal: f._sum.convertedAmount || null,
+          count: f._count.id,
+        })),
+        distributedByCurrency: distributedByCurrency.map((d: any) => ({
+          currency: d.currency,
+          total: d._sum.amount || 0,
+          count: d._count.id,
+        })),
       },
       recent: {
         users: recentUsers,
@@ -252,22 +320,22 @@ export class AnalyticsService {
           throw new Error('Campaign ID is required for campaign report');
         }
         return this.getCampaignAnalytics(filters.campaignId);
-      
+
       case 'donor':
         if (!filters.userId) {
           throw new Error('User ID is required for donor report');
         }
         return this.getDonorAnalytics(filters.userId);
-      
+
       case 'organization':
         if (!filters.organizationId) {
           throw new Error('Organization ID is required for organization report');
         }
         return this.getOrganizationAnalytics(filters.organizationId);
-      
+
       case 'platform':
         return this.getPlatformAnalytics();
-      
+
       default:
         throw new Error('Invalid report type');
     }

@@ -209,6 +209,7 @@ model Campaign {
   description        String         @db.Text
   imageUrl           String?
   targetAmount       Decimal        @db.Decimal(20, 8)
+  targetCurrency     String         @default("XLM")
   currentAmount      Decimal        @default(0) @db.Decimal(20, 8)
   startDate          DateTime
   endDate            DateTime?
@@ -278,6 +279,11 @@ model Donation {
   memo             String?
   isAnonymous      Boolean        @default(false)
   donorMessage     String?        @db.Text
+  // Conversion metadata for multi-currency reporting
+  baseCurrency     String?
+  exchangeRate     Decimal?       @db.Decimal(20, 8)
+  convertedAmount  Decimal?       @db.Decimal(20, 8)
+  conversionTimestamp DateTime?
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 

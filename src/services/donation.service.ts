@@ -1,8 +1,9 @@
 import prisma from '../config/database';
-import { DonationInput, DonationFilters, PaginatedResponse } from '../types';
+import { DonationInput, DonationFilters, DonationConversionInput, PaginatedResponse } from '../types';
 import { DonationStatus, Role } from '@prisma/client';
 import { AppError } from '../middleware/error';
 import logger from '../config/logger';
+import { DEFAULT_BASE_CURRENCY } from '../utils/currency';
 
 export class DonationService {
   static async createDonation(data: DonationInput, userId?: string): Promise<any> {
@@ -31,7 +32,7 @@ export class DonationService {
     return donation;
   }
 
-  static async confirmDonation(id: string, txHash: string): Promise<any> {
+  static async confirmDonation(id: string, txHash: string, conversion?: DonationConversionInput): Promise<any> {
     const donation = await prisma.donation.findUnique({
       where: { id },
       include: { campaign: true },
@@ -47,12 +48,22 @@ export class DonationService {
 
     const updated = await prisma.$transaction(async (tx) => {
       // Update donation
+      const updateData: any = {
+        status: DonationStatus.CONFIRMED,
+        blockchainTxHash: txHash,
+      };
+
+      // Attach conversion metadata if provided
+      if (conversion) {
+        updateData.baseCurrency = conversion.baseCurrency;
+        updateData.exchangeRate = conversion.exchangeRate;
+        updateData.convertedAmount = conversion.convertedAmount;
+        updateData.conversionTimestamp = new Date();
+      }
+
       const updatedDonation = await tx.donation.update({
         where: { id },
-        data: {
-          status: DonationStatus.CONFIRMED,
-          blockchainTxHash: txHash,
-        },
+        data: updateData,
       });
 
       // Update campaign current amount
@@ -73,6 +84,37 @@ export class DonationService {
     return updated;
   }
 
+  /**
+   * Get donation summary grouped by currency for a campaign.
+   */
+  static async getDonationSummaryByCurrency(campaignId: string): Promise<any[]> {
+    const summary = await prisma.donation.groupBy({
+      by: ['currency'],
+      where: {
+        campaignId,
+        status: DonationStatus.CONFIRMED,
+      },
+      _sum: {
+        amount: true,
+        convertedAmount: true,
+      },
+      _count: {
+        id: true,
+      },
+      _avg: {
+        amount: true,
+      },
+    });
+
+    return summary.map((s: any) => ({
+      currency: s.currency,
+      totalAmount: s._sum.amount || 0,
+      convertedTotal: s._sum.convertedAmount || null,
+      count: s._count.id,
+      averageAmount: s._avg.amount || 0,
+    }));
+  }
+
   static async getDonations(filters: DonationFilters, pagination: any): Promise<PaginatedResponse<any>> {
     const { page = 1, limit = 10, sortBy = 'createdAt', sortOrder = 'desc' } = pagination;
     const skip = (page - 1) * limit;
@@ -89,6 +131,10 @@ export class DonationService {
 
     if (filters.status) {
       where.status = filters.status;
+    }
+
+    if (filters.currency) {
+      where.currency = filters.currency;
     }
 
     if (filters.startDate) {

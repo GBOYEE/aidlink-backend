@@ -23,14 +23,19 @@ export class DonationController {
   static async confirmDonation(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { id } = req.params;
-      const { txHash } = req.body;
-      
+      const { txHash, baseCurrency, exchangeRate, convertedAmount } = req.body;
+
       if (!txHash) {
         throw new AppError('Transaction hash is required', 400);
       }
 
-      const result = await DonationService.confirmDonation(id, txHash);
-      
+      // Build conversion metadata if all fields are provided
+      const conversion = (baseCurrency && exchangeRate && convertedAmount)
+        ? { baseCurrency, exchangeRate, convertedAmount }
+        : undefined;
+
+      const result = await DonationService.confirmDonation(id, txHash, conversion);
+
       res.status(200).json({
         success: true,
         data: result,
@@ -141,6 +146,7 @@ export class DonationController {
       const filters = {
         campaignId,
         status: req.query.status as string,
+        currency: req.query.currency as string,
         startDate: req.query.startDate ? new Date(req.query.startDate as string) : undefined,
         endDate: req.query.endDate ? new Date(req.query.endDate as string) : undefined,
       };
@@ -153,10 +159,24 @@ export class DonationController {
       };
 
       const result = await DonationService.getDonations(filters, pagination);
-      
+
       res.status(200).json({
         success: true,
         ...result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async getCampaignDonationSummary(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { campaignId } = req.params;
+      const summary = await DonationService.getDonationSummaryByCurrency(campaignId);
+
+      res.status(200).json({
+        success: true,
+        data: summary,
       });
     } catch (error) {
       next(error);

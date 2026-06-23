@@ -21,6 +21,9 @@ const createDonationSchema = z.object({
 
 const confirmDonationSchema = z.object({
   txHash: z.string().min(1, 'Transaction hash is required'),
+  baseCurrency: z.string().optional(),
+  exchangeRate: z.number().positive().optional(),
+  convertedAmount: z.number().positive().optional(),
 });
 
 /**
@@ -67,6 +70,17 @@ router.get(
   '/campaign/:campaignId',
   authenticate,
   DonationController.getCampaignDonations
+);
+
+/**
+ * @route   GET /api/v1/donations/campaign/:campaignId/summary
+ * @desc    Get donation summary grouped by currency for a campaign
+ * @access  Private
+ */
+router.get(
+  '/campaign/:campaignId/summary',
+  authenticate,
+  DonationController.getCampaignDonationSummary
 );
 
 /**

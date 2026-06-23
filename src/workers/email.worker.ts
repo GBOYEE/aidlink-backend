@@ -16,7 +16,8 @@ const emailWorker = new Worker(
           await NotificationService.sendDonationReceivedNotification(
             data.userId,
             data.campaignTitle,
-            data.amount
+            data.amount,
+            data.currency || 'XLM'
           );
           break;
 
@@ -31,7 +32,8 @@ const emailWorker = new Worker(
         case 'DISTRIBUTION_SENT':
           await NotificationService.sendDistributionSentNotification(
             data.userId,
-            data.amount
+            data.amount,
+            data.currency || 'XLM'
           );
           break;
 

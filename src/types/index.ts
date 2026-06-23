@@ -78,8 +78,15 @@ export interface DonationFilters {
   campaignId?: string;
   userId?: string;
   status?: string;
+  currency?: string;
   startDate?: Date;
   endDate?: Date;
+}
+
+export interface DonationConversionInput {
+  baseCurrency: string;
+  exchangeRate: number;
+  convertedAmount: number;
 }
 
 export interface BeneficiaryFilters {
