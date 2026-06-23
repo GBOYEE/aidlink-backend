@@ -30,6 +30,22 @@ jest.mock('../config/logger', () => ({
   default: { info: jest.fn(), error: jest.fn(), warn: jest.fn() },
 }));
 
+jest.mock('../config/cache', () => ({
+  __esModule: true,
+  cacheAside: jest.fn((_key: string, _ttl: number, fetcher: () => Promise<any>) => fetcher()),
+  buildCacheKey: jest.fn((prefix: string, params: Record<string, unknown>) => `${prefix}:${JSON.stringify(params)}`),
+  cacheInvalidatePrefix: jest.fn(() => Promise.resolve()),
+  cacheGet: jest.fn(() => Promise.resolve(null)),
+  cacheSet: jest.fn(() => Promise.resolve()),
+  cacheDel: jest.fn(() => Promise.resolve()),
+  CACHE_TTL: {
+    CAMPAIGN_LISTINGS: 300,
+    BENEFICIARY_PROFILE: 600,
+    ANALYTICS_AGGREGATION: 3600,
+    SEARCH_RESULTS: 120,
+  },
+}));
+
 jest.mock('./moderation.service', () => ({
   ModerationService: {
     getModerationView: jest.fn().mockResolvedValue({ suspensionSummary: null, canAppeal: false }),

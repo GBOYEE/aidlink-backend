@@ -5,6 +5,7 @@ import { AppError } from '../middleware/error';
 import logger from '../config/logger';
 import { ModerationService } from './moderation.service';
 import { dispatchWebhookEvent } from '../controllers/webhook.controller';
+import { cacheAside, buildCacheKey, cacheInvalidatePrefix, CACHE_TTL } from '../config/cache';
 
 export class CampaignService {
   static async createCampaign(data: CampaignInput, userId: string, organizationId: string): Promise<any> {
@@ -32,72 +33,84 @@ export class CampaignService {
 
     logger.info(`Campaign created: ${campaign.id} by user ${userId}`);
 
+    // Invalidate campaign listings cache
+    await cacheInvalidatePrefix('campaigns:list');
+
     return campaign;
   }
 
   static async getCampaigns(filters: CampaignFilters, pagination: any): Promise<PaginatedResponse<any>> {
     const { page = 1, limit = 10, sortBy = 'createdAt', sortOrder = 'desc' } = pagination;
-    const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const cacheKey = buildCacheKey('campaigns:list', { ...filters, page, limit, sortBy, sortOrder });
 
-    if (filters.status) {
-      where.status = filters.status;
-    }
+    return await cacheAside(
+      cacheKey,
+      CACHE_TTL.CAMPAIGN_LISTINGS,
+      async () => {
+        const skip = (page - 1) * limit;
 
-    if (filters.organizationId) {
-      where.organizationId = filters.organizationId;
-    }
+        const where: any = {};
 
-    if (filters.startDate) {
-      where.startDate = { gte: filters.startDate };
-    }
+        if (filters.status) {
+          where.status = filters.status;
+        }
 
-    if (filters.endDate) {
-      where.endDate = { lte: filters.endDate };
-    }
+        if (filters.organizationId) {
+          where.organizationId = filters.organizationId;
+        }
 
-    if (filters.search) {
-      where.OR = [
-        { title: { contains: filters.search, mode: 'insensitive' } },
-        { description: { contains: filters.search, mode: 'insensitive' } },
-      ];
-    }
+        if (filters.startDate) {
+          where.startDate = { gte: filters.startDate };
+        }
 
-    const [campaigns, total] = await Promise.all([
-      prisma.campaign.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { [sortBy]: sortOrder },
-        include: {
-          organization: {
-            select: {
-              id: true,
-              name: true,
-              logo: true,
+        if (filters.endDate) {
+          where.endDate = { lte: filters.endDate };
+        }
+
+        if (filters.search) {
+          where.OR = [
+            { title: { contains: filters.search, mode: 'insensitive' } },
+            { description: { contains: filters.search, mode: 'insensitive' } },
+          ];
+        }
+
+        const [campaigns, total] = await Promise.all([
+          prisma.campaign.findMany({
+            where,
+            skip,
+            take: limit,
+            orderBy: { [sortBy]: sortOrder },
+            include: {
+              organization: {
+                select: {
+                  id: true,
+                  name: true,
+                  logo: true,
+                },
+              },
+              _count: {
+                select: {
+                  donations: true,
+                  beneficiaries: true,
+                },
+              },
             },
-          },
-          _count: {
-            select: {
-              donations: true,
-              beneficiaries: true,
-            },
-          },
-        },
-      }),
-      prisma.campaign.count({ where }),
-    ]);
+          }),
+          prisma.campaign.count({ where }),
+        ]);
 
-    return {
-      data: campaigns,
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
-    };
+        return {
+          data: campaigns,
+          pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.ceil(total / limit),
+          },
+        };
+      }
+    );
   }
 
   static async getCampaignById(id: string): Promise<any> {
@@ -250,6 +263,9 @@ export class CampaignService {
 
     logger.info(`Campaign updated: ${id} by user ${userId}`);
 
+    // Invalidate campaign listings cache
+    await cacheInvalidatePrefix('campaigns:list');
+
     return updated;
   }
 
@@ -314,6 +330,9 @@ export class CampaignService {
     });
 
     logger.info(`Campaign status updated: ${id} to ${status} by user ${userId}`);
+
+    // Invalidate campaign listings cache
+    await cacheInvalidatePrefix('campaigns:list');
 
     return updated;
   }

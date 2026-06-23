@@ -1,5 +1,6 @@
 import prisma from '../config/database';
 import logger from '../config/logger';
+import { cacheAside, buildCacheKey, cacheInvalidatePrefix, CACHE_TTL } from '../config/cache';
 
 export interface SearchFilters {
   query?: string;
@@ -31,65 +32,73 @@ export class SearchService {
       limit = 20,
     } = filters;
 
-    const skip = (page - 1) * limit;
+    const cacheKey = buildCacheKey('search:campaigns', { query, dateFrom, dateTo, status, minAmount, maxAmount, sortBy, sortOrder, page, limit });
 
-    const where: any = {};
+    return await cacheAside(
+      cacheKey,
+      CACHE_TTL.SEARCH_RESULTS,
+      async () => {
+        const skip = (page - 1) * limit;
 
-    if (query) {
-      where.OR = [
-        { title: { contains: query, mode: 'insensitive' } },
-        { description: { contains: query, mode: 'insensitive' } },
-      ];
-    }
+        const where: any = {};
 
-    if (status) {
-      where.status = status;
-    }
+        if (query) {
+          where.OR = [
+            { title: { contains: query, mode: 'insensitive' } },
+            { description: { contains: query, mode: 'insensitive' } },
+          ];
+        }
 
-    if (dateFrom || dateTo) {
-      where.createdAt = {};
-      if (dateFrom) where.createdAt.gte = dateFrom;
-      if (dateTo) where.createdAt.lte = dateTo;
-    }
+        if (status) {
+          where.status = status;
+        }
 
-    if (minAmount || maxAmount) {
-      where.targetAmount = {};
-      if (minAmount) where.targetAmount.gte = minAmount;
-      if (maxAmount) where.targetAmount.lte = maxAmount;
-    }
+        if (dateFrom || dateTo) {
+          where.createdAt = {};
+          if (dateFrom) where.createdAt.gte = dateFrom;
+          if (dateTo) where.createdAt.lte = dateTo;
+        }
 
-    const [campaigns, total] = await Promise.all([
-      prisma.campaign.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { [sortBy]: sortOrder },
-        include: {
-          organization: {
-            select: {
-              name: true,
+        if (minAmount || maxAmount) {
+          where.targetAmount = {};
+          if (minAmount) where.targetAmount.gte = minAmount;
+          if (maxAmount) where.targetAmount.lte = maxAmount;
+        }
+
+        const [campaigns, total] = await Promise.all([
+          prisma.campaign.findMany({
+            where,
+            skip,
+            take: limit,
+            orderBy: { [sortBy]: sortOrder },
+            include: {
+              organization: {
+                select: {
+                  name: true,
+                },
+              },
+              _count: {
+                select: {
+                  donations: true,
+                  beneficiaries: true,
+                },
+              },
             },
-          },
-          _count: {
-            select: {
-              donations: true,
-              beneficiaries: true,
-            },
-          },
-        },
-      }),
-      prisma.campaign.count({ where }),
-    ]);
+          }),
+          prisma.campaign.count({ where }),
+        ]);
 
-    return {
-      data: campaigns,
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
-    };
+        return {
+          data: campaigns,
+          pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.ceil(total / limit),
+          },
+        };
+      }
+    );
   }
 
   static async searchDonations(filters: SearchFilters) {
@@ -185,65 +194,73 @@ export class SearchService {
       limit = 20,
     } = filters;
 
-    const skip = (page - 1) * limit;
+    const cacheKey = buildCacheKey('search:beneficiaries', { query, dateFrom, dateTo, status, country, sortBy, sortOrder, page, limit });
 
-    const where: any = {};
+    return await cacheAside(
+      cacheKey,
+      CACHE_TTL.SEARCH_RESULTS,
+      async () => {
+        const skip = (page - 1) * limit;
 
-    if (query) {
-      where.OR = [
-        { firstName: { contains: query, mode: 'insensitive' } },
-        { lastName: { contains: query, mode: 'insensitive' } },
-        { idDocumentNumber: { contains: query, mode: 'insensitive' } },
-        { phoneNumber: { contains: query, mode: 'insensitive' } },
-      ];
-    }
+        const where: any = {};
 
-    if (status) {
-      where.status = status;
-    }
+        if (query) {
+          where.OR = [
+            { firstName: { contains: query, mode: 'insensitive' } },
+            { lastName: { contains: query, mode: 'insensitive' } },
+            { idDocumentNumber: { contains: query, mode: 'insensitive' } },
+            { phoneNumber: { contains: query, mode: 'insensitive' } },
+          ];
+        }
 
-    if (country) {
-      where.country = country;
-    }
+        if (status) {
+          where.status = status;
+        }
 
-    if (dateFrom || dateTo) {
-      where.createdAt = {};
-      if (dateFrom) where.createdAt.gte = dateFrom;
-      if (dateTo) where.createdAt.lte = dateTo;
-    }
+        if (country) {
+          where.country = country;
+        }
 
-    const [beneficiaries, total] = await Promise.all([
-      prisma.beneficiary.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { [sortBy]: sortOrder },
-        include: {
-          user: {
-            select: {
-              id: true,
-              email: true,
+        if (dateFrom || dateTo) {
+          where.createdAt = {};
+          if (dateFrom) where.createdAt.gte = dateFrom;
+          if (dateTo) where.createdAt.lte = dateTo;
+        }
+
+        const [beneficiaries, total] = await Promise.all([
+          prisma.beneficiary.findMany({
+            where,
+            skip,
+            take: limit,
+            orderBy: { [sortBy]: sortOrder },
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  email: true,
+                },
+              },
+              _count: {
+                select: {
+                  distributions: true,
+                },
+              },
             },
-          },
-          _count: {
-            select: {
-              distributions: true,
-            },
-          },
-        },
-      }),
-      prisma.beneficiary.count({ where }),
-    ]);
+          }),
+          prisma.beneficiary.count({ where }),
+        ]);
 
-    return {
-      data: beneficiaries,
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
-    };
+        return {
+          data: beneficiaries,
+          pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.ceil(total / limit),
+          },
+        };
+      }
+    );
   }
 
   static async globalSearch(filters: SearchFilters) {

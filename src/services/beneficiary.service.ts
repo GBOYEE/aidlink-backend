@@ -6,6 +6,7 @@ import logger from '../config/logger';
 import { Queue } from 'bullmq';
 import { config } from '../config';
 import { dispatchWebhookEvent } from '../controllers/webhook.controller';
+import { cacheAside, buildCacheKey, cacheInvalidatePrefix, CACHE_TTL } from '../config/cache';
 
 // KYC queue instance
 const kycQueue = new Queue('kyc-queue', {
@@ -112,44 +113,52 @@ export class BeneficiaryService {
   }
 
   static async getBeneficiaryById(id: string): Promise<any> {
-    const beneficiary = await prisma.beneficiary.findUnique({
-      where: { id },
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            username: true,
-            status: true,
-          },
-        },
-        assignments: {
+    const cacheKey = buildCacheKey('beneficiary', { id });
+
+    return await cacheAside(
+      cacheKey,
+      CACHE_TTL.BENEFICIARY_PROFILE,
+      async () => {
+        const beneficiary = await prisma.beneficiary.findUnique({
+          where: { id },
           include: {
-            campaign: {
+            user: {
               select: {
                 id: true,
-                title: true,
+                email: true,
+                username: true,
                 status: true,
               },
             },
+            assignments: {
+              include: {
+                campaign: {
+                  select: {
+                    id: true,
+                    title: true,
+                    status: true,
+                  },
+                },
+              },
+            },
+            distributions: {
+              orderBy: { createdAt: 'desc' },
+              take: 10,
+            },
+            kycSubmissions: {
+              orderBy: { createdAt: 'desc' },
+              take: 5,
+            },
           },
-        },
-        distributions: {
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-        },
-        kycSubmissions: {
-          orderBy: { createdAt: 'desc' },
-          take: 5,
-        },
-      },
-    });
+        });
 
-    if (!beneficiary) {
-      throw new AppError('Beneficiary not found', 404);
-    }
+        if (!beneficiary) {
+          throw new AppError('Beneficiary not found', 404);
+        }
 
-    return beneficiary;
+        return beneficiary;
+      }
+    );
   }
 
   static async updateBeneficiary(id: string, data: Partial<BeneficiaryInput>, userId: string, userRole: Role): Promise<any> {
@@ -172,6 +181,10 @@ export class BeneficiaryService {
     });
 
     logger.info(`Beneficiary updated: ${id} by user ${userId}`);
+
+    // Invalidate beneficiary cache
+    const cacheKey = buildCacheKey('beneficiary', { id });
+    await cacheInvalidatePrefix(cacheKey);
 
     return updated;
   }
@@ -200,6 +213,10 @@ export class BeneficiaryService {
     });
 
     logger.info(`Beneficiary status updated: ${id} to ${status} by user ${userId}`);
+
+    // Invalidate beneficiary cache
+    const cacheKey = buildCacheKey('beneficiary', { id });
+    await cacheInvalidatePrefix(cacheKey);
 
     return updated;
   }
